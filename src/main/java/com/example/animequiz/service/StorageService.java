@@ -3,12 +3,14 @@ package com.example.animequiz.service;
 import com.example.animequiz.exceptions.InvalidInputException;
 import com.google.common.util.concurrent.Striped;
 import jakarta.annotation.PostConstruct;
+import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.*;
+import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.Lock;
-import java.util.stream.Stream;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Service;
@@ -25,6 +27,7 @@ public class StorageService {
     private final Path avatarsDir;
 
     private final Striped<Lock> locks = Striped.lock(LOCK_STRIPES);
+    private final Map<String, String> avatarsIndex = new ConcurrentHashMap<>();
 
     public StorageService(@Value("${app.storage.location}") String location) {
         this.root = Paths.get(location).toAbsolutePath().normalize();
@@ -35,6 +38,22 @@ public class StorageService {
     public void init() {
         try {
             Files.createDirectories(avatarsDir);
+            File[] files = avatarsDir.toFile().listFiles();
+            if (files != null) {
+                for (File file : files) {
+                    if (file.isDirectory()) {
+                        continue;
+                    }
+                    String fileName = file.getName();
+                    int dotIndex = fileName.lastIndexOf('.');
+
+                    if (dotIndex > 0) {
+                        String name = fileName.substring(0, dotIndex);
+                        String extension = fileName.substring(dotIndex + 1);
+                        avatarsIndex.put(name, extension);
+                    }
+                }
+            }
         } catch (IOException e) {
             throw new UncheckedIOException("Не удалось подготовить хранилище: " + root, e);
         }
@@ -74,6 +93,7 @@ public class StorageService {
             deleteAvatar(safe);
             Path target = avatarsDir.resolve(safe + "." + ext);
             file.transferTo(target);
+            avatarsIndex.put(safe, ext);
         } finally {
             lock.unlock();
         }
@@ -81,31 +101,32 @@ public class StorageService {
 
     public Optional<Path> findAvatar(String key) {
         String safe = sanitizeKey(key);
-        Lock lock = lockFor("avatar:" + safe);
-        lock.lock();
-        try {
-            if (!Files.isDirectory(avatarsDir)) return Optional.empty();
-            try (Stream<Path> files = Files.list(avatarsDir)) {
-                return files.filter(p -> p.getFileName().toString().startsWith(safe + "."))
-                        .findFirst();
-            } catch (IOException e) {
-                return Optional.empty();
-            }
-        } finally {
-            lock.unlock();
+        String ext = avatarsIndex.get(safe);
+        if (ext == null) {
+            return Optional.empty();
         }
+
+        Path file = avatarsDir.resolve(safe + "." + ext);
+        if (Files.isRegularFile(file)) {
+            return Optional.of(file);
+        }
+
+        avatarsIndex.remove(safe, ext);
+        return Optional.empty();
     }
 
-    public void deleteAvatar(String safe) throws IOException {
-        if (!Files.isDirectory(avatarsDir)) return;
-        try (Stream<Path> files = Files.list(avatarsDir)) {
-            files.filter(p -> p.getFileName().toString().startsWith(safe + ".")).forEach(p -> {
-                try {
-                    Files.deleteIfExists(p);
-                } catch (IOException e) {
-                    throw new UncheckedIOException("не удалось удалить аватар", e);
-                }
-            });
+    public void deleteAvatar(String key) throws IOException {
+        String safe = sanitizeKey(key);
+        Path path = findAvatar(safe).orElse(null);
+        if (path == null) {
+            avatarsIndex.remove(safe);
+            return;
+        }
+        try {
+            Files.deleteIfExists(path);
+            avatarsIndex.remove(safe);
+        } catch (IOException e) {
+            throw new IOException("Не удалось удалить аватар:" + safe, e);
         }
     }
 

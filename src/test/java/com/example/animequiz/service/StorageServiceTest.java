@@ -111,6 +111,56 @@ class StorageServiceTest {
     }
 
     @Test
+    void initLoadsAvatarsThatAlreadyExistOnDisk() throws IOException {
+        Path avatars = tempDir.resolve("avatars");
+        Files.createDirectories(avatars);
+        Files.write(avatars.resolve("u_bob.png"), PNG);
+
+        StorageService restarted = new StorageService(tempDir.toString());
+        restarted.init();
+
+        Path stored = restarted.findAvatar("u_bob").orElseThrow();
+        assertThat(stored.getFileName().toString()).isEqualTo("u_bob.png");
+        assertThat(Files.readAllBytes(stored)).isEqualTo(PNG);
+    }
+
+    @Test
+    void findAvatarFindsFileForNonAsciiKey() throws IOException {
+        storageService.saveAvatar("u_вася", new MockMultipartFile("avatar", "a.png", "image/png", PNG));
+
+        Path stored = storageService.findAvatar("u_вася").orElseThrow();
+
+        assertThat(Files.readAllBytes(stored)).isEqualTo(PNG);
+    }
+
+    @Test
+    void initIgnoresFilesWithoutExtensionAndDirectories() throws IOException {
+        Path avatars = tempDir.resolve("avatars");
+        Files.createDirectories(avatars);
+        Files.writeString(avatars.resolve("readme"), "not an avatar");
+        Files.createDirectories(avatars.resolve("nested.dir"));
+
+        StorageService restarted = new StorageService(tempDir.toString());
+        restarted.init();
+
+        assertThat(restarted.findAvatar("readme")).isEmpty();
+    }
+
+    @Test
+    void findAvatarEvictsEntryWhenFileDisappears() throws IOException {
+        storageService.saveAvatar("u_alice", new MockMultipartFile("avatar", "a.png", "image/png", PNG));
+        Path stored = storageService.findAvatar("u_alice").orElseThrow();
+
+        Files.delete(stored);
+        assertThat(storageService.findAvatar("u_alice")).isEmpty();
+
+        Files.write(stored, PNG);
+        assertThat(storageService.findAvatar("u_alice"))
+                .as("stale index entry must be evicted instead of re-reading the directory")
+                .isEmpty();
+    }
+
+    @Test
     void deleteAvatarDoesNothingWhenDirectoryDoesNotExist() throws IOException {
         StorageService missing = new StorageService(tempDir.resolve("missing").toString());
 

@@ -9,9 +9,10 @@ import com.example.animequiz.service.catalog.AnimeCatalogService;
 import com.example.animequiz.service.importer.MalService;
 import com.example.animequiz.service.importer.ShikimoriService;
 import com.example.animequiz.service.importer.YummyAnimeService;
-import java.time.Duration;
 import java.time.Instant;
-import java.util.*;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -20,9 +21,11 @@ import org.springframework.data.domain.PageRequest;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Propagation;
-import org.springframework.transaction.annotation.Transactional;
 
+/**
+ * Обогащение в три фазы: короткое чтение состояния, сетевые вызовы вне транзакции, короткая запись.
+ * Так соединение из пула не занято на время внешних запросов и ожидания rate limiter'а.
+ */
 @Slf4j
 @Service
 @RequiredArgsConstructor
@@ -31,7 +34,7 @@ public class EnrichmentWorker {
     private static final int BATCH_SIZE = 40;
 
     private final AnimeRepository animeRepository;
-    private final AnimeCatalogService catalog;
+    private final EnrichmentTxService tx;
     private final PosterStorageService posterStorage;
     private final ShikimoriService shikimori;
     private final MalService mal;
@@ -81,34 +84,31 @@ public class EnrichmentWorker {
         log.info("EnrichmentWorker: обрабатываю {} тайтлов", queue.size());
         for (Anime a : queue) {
             try {
-                self.getObject().enrichOne(a.getId());
+                enrichOne(a.getId());
             } catch (Exception e) {
                 log.warn("Enrich fail animeId={}: {}", a.getId(), e.toString());
-                markFailed(a.getId(), e.getMessage());
+                tx.markFailed(a.getId(), e.getMessage());
             }
         }
     }
 
-    @Transactional(propagation = Propagation.REQUIRES_NEW)
     public void enrichOne(Long animeId) {
-        Anime a = animeRepository.findById(animeId).orElse(null);
-        if (a == null) return;
+        EnrichmentTxService.Target target = tx.loadTarget(animeId);
+        if (target == null) return;
 
-        Set<String> sources =
-                a.getEnrichedSources() == null ? new HashSet<>() : new HashSet<>(Arrays.asList(a.getEnrichedSources()));
-
+        Set<String> sources = new HashSet<>(target.sources());
         AnimeCatalogService.AnimePatch patch = null;
 
-        if (a.getShikimoriId() != null && !sources.contains("shikimori")) {
+        if (target.shikimoriId() != null && !sources.contains("shikimori")) {
             try {
-                patch = shikimori.fetchFull(a.getShikimoriId());
+                patch = shikimori.fetchFull(target.shikimoriId());
                 sources.add("shikimori");
             } catch (NotFoundException e) {
-                log.info("Shikimori 404 animeId={} shikiId={} — пропускаю", a.getId(), a.getShikimoriId());
+                log.info("Shikimori 404 animeId={} shikiId={} — пропускаю", animeId, target.shikimoriId());
                 sources.add("shikimori");
             } catch (Exception e) {
-                log.warn("Shikimori fail animeId={} shikiId={}: {}", a.getId(), a.getShikimoriId(), e.toString());
-                markFailedInPlace(a, "shikimori: " + e.getMessage());
+                log.warn("Shikimori fail animeId={} shikiId={}: {}", animeId, target.shikimoriId(), e.toString());
+                tx.markFailed(animeId, "shikimori: " + e.getMessage());
                 return;
             }
         }
@@ -117,26 +117,27 @@ public class EnrichmentWorker {
             try {
                 AnimeCatalogService.AnimePatch y = null;
 
-                if (a.getYummyId() != null) {
+                if (target.yummyId() != null) {
                     try {
-                        y = yummy.fetchFull(a.getYummyId());
+                        y = yummy.fetchFull(target.yummyId());
                     } catch (NotFoundException e) {
-                        log.info("Yummy 404 animeId={} yummyId={}", a.getId(), a.getYummyId());
+                        log.info("Yummy 404 animeId={} yummyId={}", animeId, target.yummyId());
                     } catch (Exception e) {
                         log.warn(
                                 "Yummy fetchFull fail animeId={} yummyId={}: {}",
-                                a.getId(),
-                                a.getYummyId(),
+                                animeId,
+                                target.yummyId(),
                                 e.toString());
                     }
                 }
 
-                if (y == null && a.getShikimoriId() != null) {
-                    List<AnimeCatalogService.AnimePatch> list = yummy.fetchByShikimoriIds(List.of(a.getShikimoriId()));
+                if (y == null && target.shikimoriId() != null) {
+                    List<AnimeCatalogService.AnimePatch> list =
+                            yummy.fetchByShikimoriIds(List.of(target.shikimoriId()));
                     if (!list.isEmpty()) y = list.get(0);
                 }
-                if (y == null && a.getMalId() != null) {
-                    List<AnimeCatalogService.AnimePatch> list = yummy.fetchByMalIds(List.of(a.getMalId()));
+                if (y == null && target.malId() != null) {
+                    List<AnimeCatalogService.AnimePatch> list = yummy.fetchByMalIds(List.of(target.malId()));
                     if (!list.isEmpty()) y = list.get(0);
                 }
 
@@ -145,82 +146,33 @@ public class EnrichmentWorker {
                 }
                 sources.add("yummy");
             } catch (Exception e) {
-                log.debug("Yummy не дал данных для {}: {}", a.getId(), e.toString());
+                log.debug("Yummy не дал данных для {}: {}", animeId, e.toString());
             }
         }
 
-        if (a.getPosterUrl() == null && !sources.contains("mal") && a.getMalId() != null) {
+        if (target.posterUrl() == null && !sources.contains("mal") && target.malId() != null) {
             try {
-                patch = mergePatches(patch, mal.fetchFull(a.getMalId()));
+                patch = mergePatches(patch, mal.fetchFull(target.malId()));
                 sources.add("mal");
             } catch (Exception e) {
-                log.debug("MAL не дал данных для {}: {}", a.getMalId(), e.toString());
+                log.debug("MAL не дал данных для {}: {}", target.malId(), e.toString());
                 sources.add("mal");
             }
         }
 
-        if (patch != null) {
-            catalog.upsert(patch);
-        }
-
-        a = animeRepository.findById(animeId).orElse(null);
-        if (a == null) return;
-
-        if (a.getPosterHash() == null
-                && a.getPosterUrl() != null
-                && !a.getPosterUrl().isBlank()) {
+        String posterUrl = firstNonBlank(patch == null ? null : patch.posterUrl(), target.posterUrl());
+        PosterStorageService.StoredPoster poster = null;
+        boolean posterFailed = false;
+        if (!target.posterStored() && posterUrl != null && !posterUrl.isBlank()) {
             try {
-                PosterStorageService.StoredPoster stored = posterStorage.downloadAndStore(a.getPosterUrl());
-                a.setPosterHash(stored.hash());
-                a.setPosterExt(stored.ext());
-                a.setPosterMime(stored.mime());
-                a.setPosterStatus("ready");
+                poster = posterStorage.downloadAndStore(posterUrl);
             } catch (Exception e) {
-                log.warn("Постер fail animeId={} url={}: {}", a.getId(), a.getPosterUrl(), e.toString());
-                a.setPosterStatus("failed");
+                log.warn("Постер fail animeId={} url={}: {}", animeId, posterUrl, e.toString());
+                posterFailed = true;
             }
-        } else if (a.getPosterUrl() == null || a.getPosterUrl().isBlank()) {
-            a.setPosterStatus("no_image");
         }
 
-        a.setEnrichedSources(sources.toArray(String[]::new));
-        a.setEnrichedAt(Instant.now());
-        a.setEnrichAttempts(a.getEnrichAttempts() + 1);
-        a.setEnrichNextAt(null);
-
-        if ("stub".equals(a.getCompleteness()) && patch != null) {
-            a.setCompleteness("partial");
-        }
-        animeRepository.save(a);
-    }
-
-    private void markFailed(Long animeId, String error) {
-        animeRepository.findById(animeId).ifPresent(a -> {
-            int attempts = a.getEnrichAttempts() + 1;
-            a.setEnrichAttempts(attempts);
-            a.setEnrichLastError(error);
-            a.setEnrichNextAt(Instant.now().plus(backoff(attempts)));
-            animeRepository.save(a);
-        });
-    }
-
-    private void markFailedInPlace(Anime a, String error) {
-        int attempts = a.getEnrichAttempts() + 1;
-        a.setEnrichAttempts(attempts);
-        a.setEnrichLastError(error);
-        a.setEnrichNextAt(Instant.now().plus(backoff(attempts)));
-        animeRepository.save(a);
-    }
-
-    private static Duration backoff(int attempts) {
-        long minutes = switch (attempts) {
-            case 1 -> 5;
-            case 2 -> 30;
-            case 3 -> 120;
-            case 4 -> 720;
-            default -> 1440;
-        };
-        return Duration.ofMinutes(minutes);
+        tx.applyResult(target, patch, sources, poster, posterFailed);
     }
 
     private static AnimeCatalogService.AnimePatch mergePatches(

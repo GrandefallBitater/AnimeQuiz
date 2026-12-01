@@ -61,3 +61,7 @@ docs/architecture.md
 /.opencode/skills/grill-me/agents/openai.yaml
 /.opencode/skills/grill-me/SKILL.md
 /.opencode/skills/grilling/SKILL.md
+
+# AI for OpenIDE — local agent state (chat transcripts, memory, snapshots; may contain secrets).
+.aiforopenide/
+!.aiforopenide/config.json

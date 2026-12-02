@@ -7,10 +7,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.google.common.cache.Cache;
 import com.google.common.cache.CacheBuilder;
 import jakarta.annotation.PostConstruct;
-import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.IOException;
-import java.io.UncheckedIOException;
+import java.io.*;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -136,15 +133,22 @@ public class PosterStorageService {
                     .build();
 
             rateLimiter.acquire("poster");
-            HttpResponse<byte[]> resp = http.send(req, HttpResponse.BodyHandlers.ofByteArray());
+            HttpResponse<InputStream> resp = http.send(req, HttpResponse.BodyHandlers.ofInputStream());
+            byte[] bytes = null;
 
-            if (resp.statusCode() != 200) {
-                throw new IllegalStateException("Poster HTTP " + resp.statusCode());
-            }
+            try (InputStream in = resp.body()) {
+                if (resp.statusCode() != 200) {
+                    throw new IllegalStateException("Poster HTTP " + resp.statusCode());
+                }
 
-            byte[] bytes = resp.body();
-            if (bytes.length == 0 || bytes.length > MAX_BYTES) {
-                throw new InvalidInputException("Некорректный размер постера");
+                long contentLength =
+                        resp.headers().firstValueAsLong("Content-Length").orElse(-1L);
+                if (contentLength > MAX_BYTES) {
+                    throw new InvalidInputException("Некорректный размер постера");
+                }
+
+                int initialCapacity = (contentLength > 0) ? (int) contentLength : 8192;
+                bytes = readWithLimit(in, MAX_BYTES, initialCapacity);
             }
 
             String mime = MimeTypes.detectMime(bytes);
@@ -190,6 +194,26 @@ public class PosterStorageService {
             Thread.currentThread().interrupt();
             throw new UncheckedIOException(new IOException("Прервано скачивание постера: " + url, e));
         }
+    }
+
+    private static byte[] readWithLimit(InputStream is, long maxBytes, int initialCapacity)
+            throws InvalidInputException, IOException {
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream(initialCapacity);
+        byte[] chunk = new byte[8192];
+        long totalRead = 0;
+        int bytesRead;
+
+        while ((bytesRead = is.read(chunk)) != -1) {
+            totalRead += bytesRead;
+            if (totalRead > maxBytes) {
+                throw new InvalidInputException("Некорректный размер постера");
+            }
+            buffer.write(chunk, 0, bytesRead);
+        }
+        if (totalRead == 0) {
+            throw new InvalidInputException("Некорректный размер постера");
+        }
+        return buffer.toByteArray();
     }
 
     private void registerUrl(String url, String hash) {

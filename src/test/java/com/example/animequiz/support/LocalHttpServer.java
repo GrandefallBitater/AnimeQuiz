@@ -13,7 +13,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 /** Small HTTP stub used by the importer and poster tests instead of a real network. */
 public final class LocalHttpServer implements AutoCloseable {
 
-    private record Stub(int status, String contentType, byte[] body) {}
+    private record Stub(int status, String contentType, byte[] body, boolean chunked) {}
 
     private final HttpServer server;
     private final Map<String, Stub> stubs = new ConcurrentHashMap<>();
@@ -30,7 +30,13 @@ public final class LocalHttpServer implements AutoCloseable {
     }
 
     public LocalHttpServer stub(String path, int status, String contentType, byte[] body) {
-        stubs.put(path, new Stub(status, contentType, body));
+        stubs.put(path, new Stub(status, contentType, body, false));
+        return this;
+    }
+
+    /** Sends the body with chunked encoding, so the response carries no Content-Length header. */
+    public LocalHttpServer chunked(String path, String contentType, byte[] body) {
+        stubs.put(path, new Stub(200, contentType, body, true));
         return this;
     }
 
@@ -61,7 +67,7 @@ public final class LocalHttpServer implements AutoCloseable {
         if (stub.contentType() != null) {
             exchange.getResponseHeaders().add("Content-Type", stub.contentType());
         }
-        exchange.sendResponseHeaders(stub.status(), stub.body().length);
+        exchange.sendResponseHeaders(stub.status(), stub.chunked() ? 0 : stub.body().length);
         try (OutputStream out = exchange.getResponseBody()) {
             out.write(stub.body());
         }

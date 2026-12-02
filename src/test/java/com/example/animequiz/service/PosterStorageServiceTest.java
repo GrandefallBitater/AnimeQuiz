@@ -3,6 +3,7 @@ package com.example.animequiz.service;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import com.example.animequiz.exceptions.InvalidInputException;
 import com.example.animequiz.service.ratelimit.SourceRateLimiter;
 import com.example.animequiz.support.LocalHttpServer;
 import java.io.IOException;
@@ -17,6 +18,9 @@ import org.junit.jupiter.api.io.TempDir;
 class PosterStorageServiceTest {
 
     private static final byte[] PNG = {(byte) 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A, 0, 1, 2, 3};
+
+    /** Mirrors PosterStorageService.MAX_BYTES, which is private. */
+    private static final int MAX_POSTER_BYTES = 10 * 1024 * 1024;
 
     @TempDir
     private Path tempDir;
@@ -146,6 +150,33 @@ class PosterStorageServiceTest {
     }
 
     @Test
+    void rejectsPostersWhoseAnnouncedLengthExceedsTheLimit() {
+        http.bytes("/huge.png", "image/png", oversizedPng());
+
+        assertThatThrownBy(() -> posterStorage.downloadAndStore(http.baseUrl() + "/huge.png"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("размер");
+    }
+
+    @Test
+    void rejectsChunkedPostersThatGrowPastTheLimitWhileReading() {
+        http.chunked("/stream.png", "image/png", oversizedPng());
+
+        assertThatThrownBy(() -> posterStorage.downloadAndStore(http.baseUrl() + "/stream.png"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("размер");
+    }
+
+    @Test
+    void rejectsEmptyPosterResponses() {
+        http.bytes("/empty.png", "image/png", new byte[0]);
+
+        assertThatThrownBy(() -> posterStorage.downloadAndStore(http.baseUrl() + "/empty.png"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("размер");
+    }
+
+    @Test
     void resolveBuildsShardedPathAndRejectsInvalidValues() {
         Path resolved = posterStorage.resolve("abcdef123456", "png");
 
@@ -159,6 +190,12 @@ class PosterStorageServiceTest {
         assertThatThrownBy(() -> posterStorage.resolve("abcdef", null)).isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> posterStorage.resolve("abcdef", "toolong"))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    private static byte[] oversizedPng() {
+        byte[] data = new byte[MAX_POSTER_BYTES + 1];
+        System.arraycopy(PNG, 0, data, 0, PNG.length);
+        return data;
     }
 
     private static SourceRateLimiter noRateLimit() {

@@ -46,9 +46,7 @@ public class EnrichmentTxService {
                         a.getMalId(),
                         a.getPosterUrl(),
                         a.getPosterHash() != null,
-                        a.getEnrichedSources() == null
-                                ? Set.of()
-                                : Set.copyOf(Arrays.asList(a.getEnrichedSources()))))
+                        a.getEnrichedSources() == null ? Set.of() : Set.copyOf(Arrays.asList(a.getEnrichedSources()))))
                 .orElse(null);
     }
 

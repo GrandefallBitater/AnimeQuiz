@@ -174,8 +174,7 @@ class EnrichmentWorkerTest {
 
     @Test
     void enrichOneDownloadsThePosterBeforeWritingAnything() {
-        EnrichmentTxService.Target target =
-                target(7L, null, null, 99L, null, false, Set.of("shikimori", "yummy"));
+        EnrichmentTxService.Target target = target(7L, null, null, 99L, null, false, Set.of("shikimori", "yummy"));
         when(tx.loadTarget(7L)).thenReturn(target);
         when(mal.fetchFull(99L)).thenReturn(withPoster("https://img/1.jpg"));
         PosterStorageService.StoredPoster stored =
@@ -189,8 +188,7 @@ class EnrichmentWorkerTest {
 
     @Test
     void enrichOneKeepsTryingWhenThePosterDownloadFails() {
-        EnrichmentTxService.Target target =
-                target(7L, null, null, 99L, null, false, Set.of("shikimori", "yummy"));
+        EnrichmentTxService.Target target = target(7L, null, null, 99L, null, false, Set.of("shikimori", "yummy"));
         when(tx.loadTarget(7L)).thenReturn(target);
         when(mal.fetchFull(99L)).thenReturn(withPoster("https://img/1.jpg"));
         when(posterStorage.downloadAndStore("https://img/1.jpg"))

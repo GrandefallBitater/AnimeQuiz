@@ -72,13 +72,6 @@ class UserControllerTest {
     }
 
     @Test
-    void getAdminInfoReportsAnonymousUsers() throws Exception {
-        mvc.perform(get("/getAdminInfo"))
-                .andExpect(status().isOk())
-                .andExpect(jsonPath("$.authenticated").value(false));
-    }
-
-    @Test
     void getAdminInfoReturnsCurrentAdminDetails() throws Exception {
         User admin = user("alice", "Alice", "ROLE_ADMIN");
         when(userService.getUsers()).thenReturn(List.of(admin));

@@ -48,10 +48,6 @@ public class UserController {
     @GetMapping("/getAdminInfo")
     @PreAuthorize("hasRole('ADMIN')")
     public Map<String, Object> getAdminInfo(Authentication auth) {
-        if (auth == null || !auth.isAuthenticated()) {
-            return Map.of("authenticated", false);
-        }
-
         String username = auth.getName();
 
         User admin = userService.getUsers().stream()

@@ -70,12 +70,35 @@ public class SecurityConfig {
                         .expiredUrl("/login?error=session"))
                 .authorizeHttpRequests(auth -> auth.requestMatchers("/login", "/register", "/auth/**")
                         .permitAll()
-                        .requestMatchers("/admin/**")
-                        .hasRole("ADMIN")
-                        .requestMatchers("/profile/import")
+                        .requestMatchers("/profile/import/**", "/deleteUser", "/editUser")
                         .authenticated()
+                        .requestMatchers(
+                                "/admin/**",
+                                "/ImportSiteAnimeList/**",
+                                "/getUploadDate",
+                                "/getUsers",
+                                "/getAdminInfo",
+                                "/createUser")
+                        .hasRole("ADMIN")
+                        .requestMatchers(
+                                "/lobby/**",
+                                "/test",
+                                "/choose",
+                                "/",
+                                "/media/**",
+                                "/setCustomName",
+                                "/profile/**",
+                                "/*.js",
+                                "/*.css",
+                                "/adminPage/**",
+                                "/homePage/**",
+                                "/profilePage/**",
+                                "/server-images/**",
+                                "/AniQuiz",
+                                "/error")
+                        .permitAll()
                         .anyRequest()
-                        .permitAll())
+                        .denyAll())
                 .formLogin(form -> form.loginPage("/login")
                         .loginProcessingUrl("/login")
                         .defaultSuccessUrl("/", true)

@@ -671,6 +671,32 @@ $(document).ready(function () {
             Modal.open('#deleteAccountModal');
         });
 
+        $('#deleteAccountButton').on('click', function () {
+            const $btn = $(this);
+            $btn.prop('disabled', true);
+
+            $.ajax({
+                url: '/deleteUser',
+                type: 'DELETE',
+                contentType: 'application/json',
+                data: JSON.stringify({ username: $('#profileUsername').text().trim() }),
+                dataType: 'json'
+            })
+                .done(function (resp) {
+                    showToast(resp.message || 'Аккаунт удалён', 'success');
+                    Modal.close('#deleteAccountModal');
+                    setTimeout(function () { window.location = '/'; }, 1200);
+                })
+                .fail(function (xhr) {
+                    let msg = 'Ошибка удаления';
+                    try { msg = JSON.parse(xhr.responseText).message || msg; } catch (_) {}
+                    showToast(msg, 'error');
+                })
+                .always(function () {
+                    $btn.prop('disabled', false);
+                });
+        });
+
         $(window).on('scroll', revealOnScroll);
         $(window).on('resize', revealOnScroll);
     }

@@ -2,6 +2,7 @@ package com.example.animequiz.controller;
 
 import static org.hamcrest.Matchers.containsString;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -162,6 +163,50 @@ class UserControllerTest {
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"username\":\"alice\",\"displayName\":\"Alice\"}"))
                 .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void editPasswordChangesOwnPasswordAndRefreshesAuthentication() throws Exception {
+        User user = user("alice", "Alice", "ROLE_USER");
+        UsernamePasswordAuthenticationToken auth = auth("alice", "ROLE_USER");
+        UsernamePasswordAuthenticationToken refreshed = auth("alice", "ROLE_USER");
+        when(userService.getUser("alice")).thenReturn(Optional.of(user));
+        when(authService.refreshAuthentication(any(), any())).thenReturn(refreshed);
+
+        mvc.perform(post("/editPassword")
+                        .principal(auth)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                                "{\"username\":\"alice\",\"currentPassword\":\"oldpass\",\"newPassword\":\"newpass\"}"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.message").value("Пароль обновлён"));
+
+        verify(userService).changePassword("alice", "oldpass", "newpass");
+        verify(authService).updateSecurityContext(any(), any());
+    }
+
+    @Test
+    void editPasswordRejectsOtherUsersForNonAdmins() throws Exception {
+        mvc.perform(post("/editPassword")
+                        .principal(auth("alice", "ROLE_USER"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"username\":\"bob\",\"currentPassword\":\"oldpass\",\"newPassword\":\"newpass\"}"))
+                .andExpect(status().isForbidden())
+                .andExpect(jsonPath("$.message").value(containsString("Доступ")));
+
+        verify(userService, never()).changePassword(anyString(), anyString(), anyString());
+        verify(authService, never()).updateSecurityContext(any(), any());
+    }
+
+    @Test
+    void editPasswordRejectsAnonymousRequests() throws Exception {
+        mvc.perform(post("/editPassword")
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(
+                                "{\"username\":\"alice\",\"currentPassword\":\"oldpass\",\"newPassword\":\"newpass\"}"))
+                .andExpect(status().isForbidden());
+
+        verify(userService, never()).changePassword(anyString(), anyString(), anyString());
     }
 
     private static User user(String username, String displayName, String role) {

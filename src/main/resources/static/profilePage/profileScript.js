@@ -664,7 +664,60 @@ $(document).ready(function () {
         });
 
         $('#changePasswordBtn').on('click', function () {
+            $('#oldPassword, #newPassword, #confirmPassword').val('');
             Modal.open('#passwordModal');
+        });
+
+        $('#changePasswordButton').on('click', function () {
+            const username = $('#profileUsername').text().trim();
+            const currentPassword = $('#oldPassword').val();
+            const newPassword = $('#newPassword').val();
+            const confirmPassword = $('#confirmPassword').val();
+
+            if (!currentPassword) {
+                showToast('Введите текущий пароль', 'error');
+                return;
+            }
+            if (!newPassword || newPassword.length < 6) {
+                showToast('Новый пароль должен быть не короче 6 символов', 'error');
+                return;
+            }
+            if (newPassword !== confirmPassword) {
+                showToast('Пароли не совпадают', 'error');
+                return;
+            }
+            if (newPassword === currentPassword) {
+                showToast('Новый пароль совпадает с текущим', 'error');
+                return;
+            }
+
+            const $btn = $(this);
+            $btn.prop('disabled', true);
+
+            $.ajax({
+                url: '/editPassword',
+                type: 'POST',
+                contentType: 'application/json',
+                data: JSON.stringify({
+                    username: username,
+                    currentPassword: currentPassword,
+                    newPassword: newPassword
+                }),
+                dataType: 'json'
+            })
+                .done(function (resp) {
+                    showToast(resp.message || 'Пароль обновлён', 'success');
+                    Modal.close('#passwordModal');
+                    $('#oldPassword, #newPassword, #confirmPassword').val('');
+                })
+                .fail(function (xhr) {
+                    let msg = 'Не удалось изменить пароль';
+                    try { msg = JSON.parse(xhr.responseText).message || msg; } catch (_) {}
+                    showToast(msg, 'error');
+                })
+                .always(function () {
+                    $btn.prop('disabled', false);
+                });
         });
 
         $('#deleteAccountBtn').on('click', function () {

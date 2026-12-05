@@ -1,6 +1,7 @@
 package com.example.animequiz.controller;
 
 import com.example.animequiz.dto.AdminUpdateRequest;
+import com.example.animequiz.dto.PasswordChangeRequest;
 import com.example.animequiz.dto.SelfUpdateRequest;
 import com.example.animequiz.dto.UserRequest;
 import com.example.animequiz.entity.User;
@@ -16,7 +17,6 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.security.access.AccessDeniedException;
 import org.springframework.security.access.prepost.PreAuthorize;
-import org.springframework.security.authentication.AnonymousAuthenticationToken;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.Authentication;
 import org.springframework.stereotype.Controller;
@@ -115,9 +115,7 @@ public class UserController {
     @PreAuthorize("hasRole('ADMIN') or authentication.name == #userDto.username")
     public Map<String, Object> editUser(
             @RequestBody UserRequest userDto, Authentication currentAuth, HttpServletRequest request) {
-        if (currentAuth == null
-                || !currentAuth.isAuthenticated()
-                || currentAuth instanceof AnonymousAuthenticationToken) {
+        if (!AuthService.isAuthenticated(currentAuth)) {
             throw new AccessDeniedException("Требуется аутентификация");
         }
 
@@ -142,5 +140,24 @@ public class UserController {
         }
 
         return Map.of("message", "Пользователь обновлён", "isSelfUpdate", isSelfUpdate);
+    }
+
+    @ResponseBody
+    @PostMapping("/editPassword")
+    @PreAuthorize("authentication.name == #request.username")
+    public Map<String, Object> editPassword(
+            @RequestBody PasswordChangeRequest request, Authentication currentAuth, HttpServletRequest httpRequest) {
+        if (!AuthService.isAuthenticated(currentAuth) || !currentAuth.getName().equals(request.username())) {
+            throw new AccessDeniedException("Недостаточно прав");
+        }
+
+        userService.changePassword(request.username(), request.currentPassword(), request.newPassword());
+
+        userService.getUser(request.username()).ifPresent(user -> {
+            UsernamePasswordAuthenticationToken newAuth = authService.refreshAuthentication(currentAuth, user);
+            authService.updateSecurityContext(newAuth, httpRequest);
+        });
+
+        return Map.of("message", "Пароль обновлён");
     }
 }

@@ -70,7 +70,7 @@ public class SecurityConfig {
                         .expiredUrl("/login?error=session"))
                 .authorizeHttpRequests(auth -> auth.requestMatchers("/login", "/register", "/auth/**")
                         .permitAll()
-                        .requestMatchers("/profile/import/**", "/deleteUser", "/editUser")
+                        .requestMatchers("/profile/import/**", "/deleteUser", "/editUser", "/editPassword")
                         .authenticated()
                         .requestMatchers(
                                 "/admin/**",

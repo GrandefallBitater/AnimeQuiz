@@ -29,6 +29,11 @@ public class UserService {
 
     private static final Set<String> ALLOWED_ROLES = Set.of("USER", "ADMIN");
 
+    private static final int MIN_PASSWORD_LENGTH = 6;
+
+    private static final String PASSWORD_TOO_SHORT_MESSAGE =
+            "Пароль должен быть не короче " + MIN_PASSWORD_LENGTH + " символов";
+
     private final PasswordEncoder passwordEncoder;
     private final UserRepository userRepository;
     private final StorageService storageService;
@@ -65,6 +70,24 @@ public class UserService {
         }
     }
 
+    @Transactional
+    public void changePassword(String username, String currentPassword, String newPassword) {
+        User user = userRepository
+                .findByUsername(username)
+                .orElseThrow(() -> new NotFoundException("Пользователь не найден"));
+
+        if (newPassword == null || newPassword.length() < MIN_PASSWORD_LENGTH) {
+            throw new InvalidInputException(PASSWORD_TOO_SHORT_MESSAGE);
+        }
+
+        if (currentPassword == null || !passwordEncoder.matches(currentPassword, user.getPassword())) {
+            throw new InvalidInputException("Текущий пароль неверный");
+        }
+
+        user.setPassword(passwordEncoder.encode(newPassword));
+        userRepository.save(user);
+    }
+
     public void createUser(UserRequest userDto) {
         final String username;
         final String displayName;
@@ -73,8 +96,8 @@ public class UserService {
         String requestedDisplayName = userDto.displayName();
         displayName = InputValidation.normalizeDisplayName(
                 requestedDisplayName == null || requestedDisplayName.isBlank() ? username : requestedDisplayName);
-        if (userDto.password() == null || userDto.password().length() < 6) {
-            throw new InvalidInputException("Пароль должен быть не короче 6 символов");
+        if (userDto.password() == null || userDto.password().length() < MIN_PASSWORD_LENGTH) {
+            throw new InvalidInputException(PASSWORD_TOO_SHORT_MESSAGE);
         }
 
         User user = new User();

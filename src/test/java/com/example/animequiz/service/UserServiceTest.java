@@ -227,6 +227,73 @@ class UserServiceTest {
         assertThat(userService.getUser("alice")).contains(user);
     }
 
+    @Test
+    void changePasswordStoresNewHashAfterVerifyingCurrentPassword() {
+        User user = new User("alice", "old-hash", true);
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("oldpass", "old-hash")).thenReturn(true);
+        when(passwordEncoder.encode("newpass")).thenReturn("new-hash");
+
+        userService.changePassword("alice", "oldpass", "newpass");
+
+        assertThat(user.getPassword()).isEqualTo("new-hash");
+        verify(userRepository).save(user);
+    }
+
+    @Test
+    void changePasswordRejectsWrongCurrentPassword() {
+        User user = new User("alice", "old-hash", true);
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+        when(passwordEncoder.matches("wrong", "old-hash")).thenReturn(false);
+
+        assertThatThrownBy(() -> userService.changePassword("alice", "wrong", "newpass"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessage("Текущий пароль неверный");
+
+        verify(userRepository, never()).save(any(User.class));
+        verify(passwordEncoder, never()).encode(anyString());
+    }
+
+    @Test
+    void changePasswordRejectsMissingCurrentPassword() {
+        User user = new User("alice", "old-hash", true);
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> userService.changePassword("alice", null, "newpass"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessage("Текущий пароль неверный");
+
+        verify(userRepository, never()).save(any(User.class));
+        verify(passwordEncoder, never()).matches(any(), any());
+    }
+
+    @Test
+    void changePasswordRejectsShortOrMissingNewPassword() {
+        User user = new User("alice", "old-hash", true);
+        when(userRepository.findByUsername("alice")).thenReturn(Optional.of(user));
+
+        assertThatThrownBy(() -> userService.changePassword("alice", "oldpass", "12345"))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("6");
+        assertThatThrownBy(() -> userService.changePassword("alice", "oldpass", null))
+                .isInstanceOf(InvalidInputException.class)
+                .hasMessageContaining("6");
+
+        verify(userRepository, never()).save(any(User.class));
+        verifyNoInteractions(passwordEncoder);
+    }
+
+    @Test
+    void changePasswordThrowsWhenUserDoesNotExist() {
+        when(userRepository.findByUsername("ghost")).thenReturn(Optional.empty());
+
+        assertThatThrownBy(() -> userService.changePassword("ghost", "oldpass", "newpass"))
+                .isInstanceOf(NotFoundException.class)
+                .hasMessage("Пользователь не найден");
+
+        verifyNoInteractions(passwordEncoder);
+    }
+
     private static UserRequest request(String username, String displayName, String role, String password) {
         return new UserRequest(username, displayName, true, role, password, null);
     }

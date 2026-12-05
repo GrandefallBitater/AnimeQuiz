@@ -116,9 +116,9 @@
                         <div class="form-hint">PNG, JPEG, GIF или WEBP, до 5 МБ.</div>
                     </form>
 
-                    <hr class="settings-divider">
+                    <hr class="settings-divider" th:if="${authenticated}">
 
-                    <div class="settings-block">
+                    <div class="settings-block" th:if="${authenticated}">
                         <label class="form-label">Безопасность</label>
                         <div class="security-actions">
                             <button type="button" class="btn-security btn-password" id="changePasswordBtn">
